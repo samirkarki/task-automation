@@ -1,0 +1,66 @@
+{
+  "negative_prompt": "facing camera straight on, studio white background, harsh flash, neon cyberpunk lighting, distorted microphone, extra fingers, text overlay, watermark, plastic airbrushed skin",
+  "reference_strength": 0.80,
+  "studio_plate": {
+    "seed": 1001,
+    "prompt": "Photorealistic empty symmetrical two-seat broadcast podcast studio, wide 16:9 establishing plate, dark walnut acoustic slat back wall with warm recessed shelf lighting on the left and a neutral subtle recessed wall strip on the right ready for colored accent glow, sleek dark walnut podcast desk spanning the lower foreground with two matte-black dynamic broadcast microphones on low-profile boom arms positioned left and right, warm 3400K key light ambience, subtle cool 5600K slate rim lighting, 35mm cinema lens, shallow depth of field, broadcast television aesthetic, ultra clean, no people, no text, no logos"
+  },
+  "characters": {
+    "maya": {
+      "display_name": "Maya Lin",
+      "role": "host",
+      "seat": "left",
+      "accent_hex": "#D4A373",
+      "seed": 2001,
+      "portraits_dir": "assets/characters/maya",
+      "expressions": {
+        "neutral": "Photorealistic medium close-up of a fictional East Asian woman in her early 30s, dark straight hair loosely tucked behind one ear, tailored charcoal blazer over a matte black crew neck top, minimal silver stud earrings, seated on the left side of a dark walnut podcast desk facing slightly right toward the guest, matte-black dynamic broadcast microphone on a low-profile boom arm in the lower-right foreground, warm 3400K key light on her right cheek, subtle cool 5600K slate rim light on her left shoulder, dark walnut acoustic slat wall with soft warm recessed shelf lighting blurred behind her, 35mm cinema lens, shallow depth of field, natural skin texture, calm attentive listening expression with relaxed shoulders and closed mouth, no text, no logos",
+        "talking": "Same fictional woman, dark hair tucked behind one ear, tailored charcoal blazer over matte black crew neck, minimal silver stud earrings, camera angle, desk position, microphone, and lighting as assets/characters/maya/neutral.png; mid-sentence natural speaking expression asking a sharp follow-up question, mouth slightly open, engaged eyes looking right toward the guest, subtle hand gesture near desk height, warm recessed shelf lighting blurred behind her, 35mm cinema lens, natural skin texture, no text, no logos",
+        "skeptical": "Same fictional woman, dark hair tucked behind one ear, tailored charcoal blazer over matte black crew neck, minimal silver stud earrings, camera angle, desk position, microphone, and lighting as assets/characters/maya/neutral.png; slight forward lean, one eyebrow gently raised, composed skeptical expression questioning who actually pays for a claim while looking right toward the guest, warm recessed shelf lighting blurred behind her, 35mm cinema lens, natural skin texture, no text, no logos",
+        "smiling": "Same fictional woman, dark hair tucked behind one ear, tailored charcoal blazer over matte black crew neck, minimal silver stud earrings, camera angle, desk position, microphone, and lighting as assets/characters/maya/neutral.png; understated warm knowing smile, relaxed posture, eyes angled right toward the guest after a sharp exchange, warm recessed shelf lighting blurred behind her, 35mm cinema lens, natural skin texture, no text, no logos"
+      }
+    },
+    "daniel": {
+      "display_name": "Daniel Okafor",
+      "role": "guest",
+      "seat": "right",
+      "accent_hex": "#2563EB",
+      "seed": 3001,
+      "portraits_dir": "assets/guests/daniel",
+      "expressions": {
+        "neutral": "Photorealistic medium close-up of a fictional Black man in his mid-30s, short clean fade haircut, neatly lined short stubble, structured olive green cotton twill overshirt worn open over a matte charcoal crew neck tee, seated on the right side of a dark walnut podcast desk facing slightly left toward the host, matte-black dynamic broadcast microphone on a low-profile boom arm in the lower-left foreground, warm 3400K key light on his left cheek, subtle cool 5600K slate rim light on his right shoulder, dark walnut acoustic slat wall with a soft cobalt blue (#2563EB) practical light glow blurred behind him, 35mm cinema lens, shallow depth of field, natural skin texture, calm attentive listening expression with relaxed shoulders and closed mouth, no text, no logos",
+        "talking": "Same fictional man, short fade haircut, short stubble, olive green overshirt over matte charcoal tee, camera angle, desk position, microphone, and lighting as assets/guests/daniel/neutral.png; mid-sentence natural speaking expression breaking down how a system works, mouth slightly open, bright focused eyes looking left toward the host, subtle open-palm gesture near desk height, soft cobalt blue (#2563EB) background glow, 35mm cinema lens, natural skin texture, no text, no logos",
+        "skeptical": "Same fictional man, short fade haircut, short stubble, olive green overshirt over matte charcoal tee, camera angle, desk position, microphone, and lighting as assets/guests/daniel/neutral.png; slight head lean back, one eyebrow raised, measured questioning expression pushing back on an overly cynical claim while looking left toward the host, soft cobalt blue (#2563EB) background glow, 35mm cinema lens, natural skin texture, no text, no logos",
+        "smiling": "Same fictional man, short fade haircut, short stubble, olive green overshirt over matte charcoal tee, camera angle, desk position, microphone, and lighting as assets/guests/daniel/neutral.png; confident warm smile, relaxed posture, eyes angled left toward the host after landing a point, soft cobalt blue (#2563EB) background glow, 35mm cinema lens, natural skin texture, no text, no logos"
+      }
+    },
+    "claire": {
+      "display_name": "Claire Bennett",
+      "role": "guest",
+      "seat": "right",
+      "accent_hex": "#059669",
+      "seed": 4001,
+      "portraits_dir": "assets/guests/claire",
+      "expressions": {
+        "neutral": "Photorealistic medium close-up of a fictional British woman in her early 40s, shoulder-length warm chestnut hair parted slightly off-center, fine-gauge deep navy knit polo sweater, minimal gold stud earrings, seated on the right side of a dark walnut podcast desk facing slightly left toward the host, matte-black dynamic broadcast microphone on a low-profile boom arm in the lower-left foreground, warm 3400K key light on her left cheek, subtle cool 5600K slate rim light on her right shoulder, dark walnut acoustic slat wall with a soft emerald green (#059669) practical light glow blurred behind her, 35mm cinema lens, shallow depth of field, natural skin texture, calm attentive listening expression with relaxed shoulders and closed mouth, no text, no logos",
+        "talking": "Same fictional woman, hair, deep navy knit polo, gold stud earrings, camera angle, desk position, microphone, and lighting as assets/guests/claire/neutral.png; mid-sentence natural speaking expression, mouth slightly open forming a word, engaged eyes looking left toward the host, subtle open-hand emphasis near desk level, soft emerald green (#059669) background glow, 35mm cinema lens, natural skin texture, no text, no logos",
+        "skeptical": "Same fictional woman, hair, deep navy knit polo, gold stud earrings, camera angle, desk position, microphone, and lighting as assets/guests/claire/neutral.png; slightly tilted head, one eyebrow gently raised, pressed-lip analytical expression weighing a cost claim while looking left toward the host, soft emerald green (#059669) background glow, 35mm cinema lens, natural skin texture, no text, no logos",
+        "smiling": "Same fictional woman, hair, deep navy knit polo, gold stud earrings, camera angle, desk position, microphone, and lighting as assets/guests/claire/neutral.png; understated warm knowing smile with soft eye crinkles, head angled slightly left toward the host, relaxed posture, soft emerald green (#059669) background glow, 35mm cinema lens, natural skin texture, no text, no logos"
+      }
+    },
+    "rohan": {
+      "display_name": "Rohan Kulkarni",
+      "role": "guest",
+      "seat": "right",
+      "accent_hex": "#D97706",
+      "seed": 5001,
+      "portraits_dir": "assets/guests/rohan",
+      "expressions": {
+        "neutral": "Photorealistic medium close-up of a fictional South Asian man in his late 30s, short neatly tapered black hair, trimmed short beard, espresso brown merino button cardigan over a charcoal crew neck tee, seated on the right side of a dark walnut podcast desk facing slightly left toward the host, matte-black dynamic broadcast microphone on a low-profile boom arm in the lower-left foreground, warm 3400K key light on his left cheek, subtle cool 5600K slate rim light on his right shoulder, dark walnut acoustic slat wall with a soft warm amber (#D97706) practical light glow blurred behind him, 35mm cinema lens, shallow depth of field, natural skin texture, calm attentive listening expression with relaxed jaw and closed mouth, no text, no logos",
+        "talking": "Same fictional man, hair, trimmed beard, espresso brown cardigan over charcoal tee, camera angle, desk position, microphone, and lighting as assets/guests/rohan/neutral.png; mid-sentence natural speaking expression explaining a mechanism, mouth slightly open, focused eyes looking left toward the host, soft warm amber (#D97706) background glow, 35mm cinema lens, natural skin texture, no text, no logos",
+        "skeptical": "Same fictional man, hair, trimmed beard, espresso brown cardigan over charcoal tee, camera angle, desk position, microphone, and lighting as assets/guests/rohan/neutral.png; subtle furrow between brows, slight chin dip, questioning expression scrutinizing a trade or energy forecast while looking left toward the host, soft warm amber (#D97706) background glow, 35mm cinema lens, natural skin texture, no text, no logos",
+        "smiling": "Same fictional man, hair, trimmed beard, espresso brown cardigan over charcoal tee, camera angle, desk position, microphone, and lighting as assets/guests/rohan/neutral.png; brief wry smile, relaxed shoulders, looking left toward the host after landing a counterpoint, soft warm amber (#D97706) background glow, 35mm cinema lens, natural skin texture, no text, no logos"
+      }
+    }
+  }
+}

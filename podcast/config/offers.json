@@ -1,0 +1,20 @@
+{
+  "ai_cloud_brief": {
+    "label": "AI & Cloud Economics Weekly Brief",
+    "cta_block": "Track weekly AI capex, GPU pricing, and cloud margin shifts: grab our free 1-page AI Economics Briefing at ${BRIDGE_PAGE_URL}",
+    "pinned_comment": "Question for this episode: which cloud or AI cost hits your company budget hardest right now? Drop it below. Free 1-page AI Economics Briefing: ${BRIDGE_PAGE_URL}",
+    "url_env": "PODCAST_AI_OFFER_URL"
+  },
+  "household_rates_toolkit": {
+    "label": "Household Rates & Budget Calculator",
+    "cta_block": "Stress-test your rent, mortgage, or utility bills against rate moves with our free Household Costs Worksheet: ${BRIDGE_PAGE_URL}",
+    "pinned_comment": "Which everyday bill jumped the most for your household this year? Share the category below (no personal details). Free worksheet: ${BRIDGE_PAGE_URL}",
+    "url_env": "PODCAST_RATES_OFFER_URL"
+  },
+  "supply_energy_digest": {
+    "label": "Global Trade & Energy Risk Digest",
+    "cta_block": "Follow freight rates, grid costs, and supply-chain bottlenecks in 5 minutes a week: ${BRIDGE_PAGE_URL}",
+    "pinned_comment": "Where are you seeing supply or energy costs show up first — shipping, groceries, or utility bills? Tell us below. Weekly digest: ${BRIDGE_PAGE_URL}",
+    "url_env": "PODCAST_SUPPLY_OFFER_URL"
+  }
+}

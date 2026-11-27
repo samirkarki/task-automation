@@ -1,0 +1,5 @@
+# Podcast-specific dependencies (install alongside root requirements.txt)
+fastapi>=0.115.0
+uvicorn>=0.30.0
+pydantic>=2.7.0
+feedparser>=6.0.11

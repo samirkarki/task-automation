@@ -203,8 +203,17 @@ def upload_short_to_youtube(
     metadata: Dict[str, Any],
     privacy: Optional[str] = None,
     dry_run: bool = False,
+    is_short: bool = True,
+    category_id: str = "26",
+    contains_synthetic_media: bool = False,
+    thumbnail_path: Optional[Path] = None,
+    playlist_id: Optional[str] = None,
+    pinned_comment: Optional[str] = None,
 ) -> Optional[str]:
-    """Uploads vertical MP4 to YouTube Shorts."""
+    """
+    Uploads vertical Shorts or long-form 16:9 MP4 videos to YouTube via Data API v3.
+    Set is_short=False for long-form episodes so '#Shorts' is not appended to the title.
+    """
     video_path = Path(video_path).resolve()
     if not video_path.exists():
         logger.error(f"Video file not found: {video_path}")
@@ -212,21 +221,28 @@ def upload_short_to_youtube(
 
     privacy_status = (privacy or DEFAULT_PRIVACY).lower()
     if privacy_status not in ("public", "unlisted", "private"):
-        privacy_status = "public"
+        privacy_status = "unlisted" if not is_short else "public"
 
     raw_title = metadata.get("title", metadata.get("title_a", "Ayurvedic Insights #Shorts")).strip()
-    if "#Shorts" not in raw_title and "#shorts" not in raw_title:
-        # Guarantee "#Shorts" fits within YouTube's 100 character limit without truncation
-        max_base_len = 100 - len(" #Shorts")
-        title = f"{raw_title[:max_base_len].rstrip()} #Shorts"
+    if is_short:
+        if "#Shorts" not in raw_title and "#shorts" not in raw_title:
+            # Guarantee "#Shorts" fits within YouTube's 100 character limit without truncation
+            max_base_len = 100 - len(" #Shorts")
+            title = f"{raw_title[:max_base_len].rstrip()} #Shorts"
+        else:
+            title = raw_title[:100]
     else:
         title = raw_title[:100]
 
     description = metadata.get("description", metadata.get("description_a", ""))
-    tags = metadata.get("tags", ["Shorts", "Health", "Ayurveda"])
+    tags = metadata.get("tags", ["Shorts", "Health", "Ayurveda"] if is_short else ["Podcast", "Economics", "AI"])
 
     if dry_run:
-        logger.info(f"[DRY-RUN] Would upload {video_path.name} to YouTube Shorts:\n  Title: {title}")
+        kind = "YouTube Shorts" if is_short else "YouTube Video"
+        logger.info(
+            f"[DRY-RUN] Would upload {video_path.name} to {kind} (privacy={privacy_status}, "
+            f"containsSyntheticMedia={contains_synthetic_media}):\n  Title: {title}"
+        )
         return "dry_run_yt_id"
 
     service = get_authenticated_service()
@@ -237,23 +253,27 @@ def upload_short_to_youtube(
     try:
         from googleapiclient.http import MediaFileUpload
 
+        status_body: Dict[str, Any] = {
+            "privacyStatus": privacy_status,
+            "selfDeclaredMadeForKids": False,
+        }
+        if contains_synthetic_media:
+            status_body["containsSyntheticMedia"] = True
+
         body = {
             "snippet": {
                 "title": title,
                 "description": description,
                 "tags": tags,
-                "categoryId": "26",
+                "categoryId": str(category_id),
             },
-            "status": {
-                "privacyStatus": privacy_status,
-                "selfDeclaredMadeForKids": False,
-            },
+            "status": status_body,
         }
 
         media = MediaFileUpload(str(video_path), mimetype="video/mp4", resumable=True)
         request = service.videos().insert(part="snippet,status", body=body, media_body=media)
 
-        logger.info(f"Uploading {video_path.name} to YouTube...")
+        logger.info(f"Uploading {video_path.name} to YouTube (privacy={privacy_status})...")
         response = None
         while response is None:
             status, response = request.next_chunk()
@@ -262,6 +282,53 @@ def upload_short_to_youtube(
 
         video_id = response.get("id")
         logger.info(f"Successfully uploaded to YouTube! Video ID: {video_id} (https://youtu.be/{video_id})")
+
+        # Optional custom thumbnail upload (16:9 episodes)
+        if video_id and thumbnail_path:
+            thumb_p = Path(thumbnail_path).resolve()
+            if thumb_p.exists():
+                try:
+                    mime = "image/png" if thumb_p.suffix.lower() == ".png" else "image/jpeg"
+                    service.thumbnails().set(
+                        videoId=video_id,
+                        media_body=MediaFileUpload(str(thumb_p), mimetype=mime),
+                    ).execute()
+                    logger.info(f"Uploaded custom thumbnail: {thumb_p.name}")
+                except Exception as te:
+                    logger.warning(f"Could not set custom thumbnail for {video_id}: {te}")
+
+        # Optional playlist assignment
+        if video_id and playlist_id:
+            try:
+                service.playlistItems().insert(
+                    part="snippet",
+                    body={
+                        "snippet": {
+                            "playlistId": playlist_id,
+                            "resourceId": {"kind": "youtube#video", "videoId": video_id},
+                        }
+                    },
+                ).execute()
+                logger.info(f"Added {video_id} to playlist {playlist_id}")
+            except Exception as pe:
+                logger.warning(f"Could not add {video_id} to playlist {playlist_id}: {pe}")
+
+        # Optional comment draft posting (note: YouTube API cannot pin programmatically)
+        if video_id and pinned_comment and privacy_status != "private":
+            try:
+                service.commentThreads().insert(
+                    part="snippet",
+                    body={
+                        "snippet": {
+                            "videoId": video_id,
+                            "topLevelComment": {"snippet": {"textOriginal": pinned_comment}},
+                        }
+                    },
+                ).execute()
+                logger.info(f"Posted top-level comment draft on {video_id}")
+            except Exception as ce:
+                logger.warning(f"Could not post comment on {video_id}: {ce}")
+
         return video_id
     except Exception as e:
         logger.error(f"Failed to upload video to YouTube: {e}")

@@ -1,0 +1,17 @@
+{
+  "ai-cloud-economics": [
+    "https://www.theverge.com/rss/ai-artificial-intelligence/index.xml",
+    "https://techcrunch.com/category/artificial-intelligence/feed/",
+    "https://feeds.arstechnica.com/arstechnica/technology-lab"
+  ],
+  "household-costs-rates": [
+    "https://feeds.bbci.co.uk/news/business/economy/rss.xml",
+    "https://www.cnbc.com/id/100003114/device/rss/rss.html",
+    "https://www.theguardian.com/business/economics/rss"
+  ],
+  "trade-energy-supply": [
+    "https://feeds.bbci.co.uk/news/business/rss.xml",
+    "https://www.cnbc.com/id/19836768/device/rss/rss.html",
+    "https://www.eia.gov/rss/todayinenergy.xml"
+  ]
+}

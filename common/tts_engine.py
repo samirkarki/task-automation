@@ -26,18 +26,56 @@ load_project_env()
 
 logger = logging.getLogger("common.tts_engine")
 
+# Module-level cache of Kokoro KPipeline instances keyed by (lang_code, device)
+# so multi-turn podcast synthesis doesn't reload the model weights on every turn.
+_KOKORO_PIPELINE_CACHE: dict = {}
+
+
+def infer_kokoro_lang_code(voice: str, fallback: str = "a") -> str:
+    """
+    Infers Kokoro lang_code from standard voice prefix:
+    - 'af_*' / 'am_*' -> 'a' (American English)
+    - 'bf_*' / 'bm_*' -> 'b' (British English)
+    - 'ef_*' / 'em_*' -> 'e' (Spanish)
+    - 'ff_*'          -> 'f' (French)
+    - 'hf_*' / 'hm_*' -> 'h' (Hindi)
+    - 'if_*' / 'im_*' -> 'i' (Italian)
+    - 'jf_*' / 'jm_*' -> 'j' (Japanese)
+    - 'pf_*' / 'pm_*' -> 'p' (Portuguese)
+    - 'zf_*' / 'zm_*' -> 'z' (Mandarin Chinese)
+    """
+    v = (voice or "").strip().lower()
+    if len(v) >= 2 and v[0] in ("a", "b", "e", "f", "h", "i", "j", "p", "z"):
+        return v[0]
+    return fallback
+
+
+def release_kokoro_cache() -> None:
+    """Releases cached Kokoro pipelines and clears CUDA cache to free GPU VRAM."""
+    _KOKORO_PIPELINE_CACHE.clear()
+    try:
+        import gc
+        gc.collect()
+        import torch
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+    except Exception:
+        pass
+    logger.info("Released Kokoro TTS pipeline cache.")
+
 
 def synthesize_with_kokoro(
     text: str,
     output_path: Union[str, Path],
     voice: str = "af_heart",
-    lang_code: str = "a",
+    lang_code: Optional[str] = None,
     speed: float = 1.0,
     device: Optional[str] = None,
 ) -> Path:
     """
     Synthesize audio using local Kokoro TTS pipeline.
     Exports 24,000 Hz WAV.
+    Caches KPipeline per (lang_code, device) for fast multi-turn synthesis.
     Allows Kokoro to run on cuda with cuDNN disabled, falling back gracefully
     to device='cpu' if any GPU initialization or runtime error occurs.
     """
@@ -47,6 +85,7 @@ def synthesize_with_kokoro(
 
     torch.backends.cudnn.enabled = False
 
+    resolved_lang = lang_code or infer_kokoro_lang_code(voice)
     target_path = Path(output_path).resolve()
     target_path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -54,8 +93,18 @@ def synthesize_with_kokoro(
         device = "cuda" if torch.cuda.is_available() else "cpu"
 
     def _run_synthesis(target_dev: str) -> List[np.ndarray]:
-        logger.info(f"Synthesizing Kokoro audio (voice='{voice}', lang='{lang_code}', device='{target_dev}')...")
-        pipeline = KPipeline(lang_code=lang_code, device=target_dev)
+        cache_key = (resolved_lang, target_dev)
+        pipeline = _KOKORO_PIPELINE_CACHE.get(cache_key)
+        if pipeline is None:
+            logger.info(
+                f"Loading Kokoro KPipeline (lang='{resolved_lang}', device='{target_dev}')..."
+            )
+            pipeline = KPipeline(lang_code=resolved_lang, device=target_dev)
+            _KOKORO_PIPELINE_CACHE[cache_key] = pipeline
+
+        logger.info(
+            f"Synthesizing Kokoro audio (voice='{voice}', lang='{resolved_lang}', device='{target_dev}')..."
+        )
         chunks: List[np.ndarray] = []
         generator = pipeline(text, voice=voice, speed=speed)
         for result in generator:
