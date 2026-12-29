@@ -324,6 +324,67 @@ def _build_offline_draft(
     }
 
 
+def _count_script_words(script: Dict[str, Any]) -> int:
+    return sum(len((t.get("text") or "").split()) for t in script.get("turns", []))
+
+
+def _expand_short_turns(
+    script: Dict[str, Any],
+    fact_sheet: Dict[str, Any],
+    spec: Dict[str, Any],
+    system_prompt: str,
+    ollama_opts: Dict[str, Any],
+) -> Dict[str, Any]:
+    """
+    Surgically expands the shortest turns via Ollama so the total word count
+    lands inside [min_words, max_words] without discarding an already-valid script.
+    """
+    turns = script.get("turns", [])
+    cur_words = _count_script_words(script)
+    target_total = (spec["min_words"] + spec["max_words"]) // 2
+    needed = max(1, target_total - cur_words)
+
+    short_turns = [t for t in turns if len((t.get("text") or "").split()) < 26]
+    if not short_turns:
+        short_turns = turns
+
+    per_turn_add = max(6, min(18, (needed // max(1, len(short_turns))) + 2))
+    payload_in = [{"id": t.get("id"), "speaker": t.get("speaker"), "text": t.get("text")} for t in short_turns]
+    expand_prompt = (
+        f"Current total spoken words: {cur_words}. We need {target_total} words total "
+        f"(allowed range {spec['min_words']}-{spec['max_words']}).\n"
+        f"Expand EACH turn below by adding ~{per_turn_add} natural spoken words (aim for 22-28 words per turn, "
+        f"2 complete conversational sentences).\n"
+        "STRICT RULES:\n"
+        "- Do NOT invent ANY new numbers, dates, dollar amounts, or percentages.\n"
+        "- Keep the exact same 'id' and 'speaker' for every item.\n"
+        "- Stay grounded strictly in the existing text and fact_sheet_json.\n"
+        "- No buy/sell investment calls, guaranteed returns, or medical advice.\n"
+        f"fact_sheet_json: {json.dumps(fact_sheet)}\n"
+        f"turns_to_expand: {json.dumps(payload_in)}\n"
+        'Return strict JSON: {"expanded_turns": [{"id": 1, "text": "..."}]}'
+    )
+    resp = query_ollama_json(
+        prompt=expand_prompt,
+        system=system_prompt,
+        timeout=240,
+        options=ollama_opts,
+    )
+    updates = {
+        int(item["id"]): (item.get("text") or "").strip()
+        for item in (resp.get("expanded_turns") or [])
+        if "id" in item and (item.get("text") or "").strip()
+    }
+    for t in turns:
+        tid = int(t.get("id", -1))
+        if tid in updates:
+            candidate = updates[tid]
+            # Keep original if expanded version introduced ungrounded numbers or banned advice
+            if not find_ungrounded_numbers(candidate, fact_sheet) and not detect_banned_advice(candidate):
+                t["text"] = candidate
+    return script
+
+
 def generate_episode_script(
     series_row: Dict[str, Any],
     guest_row: Dict[str, Any],
@@ -405,6 +466,7 @@ def generate_episode_script(
                 f"HARD LENGTH REQUIREMENT:\n"
                 f"- Write EXACTLY {target_turns} turns numbered id 1..{target_turns} (allowed: {spec['min_turns']}-{spec['max_turns']}).\n"
                 f"- Each turn's 'text' MUST be {words_per_turn} spoken words (2 complete conversational sentences).\n"
+                f"  Example length (24 words): \"When cloud providers lift capital budgets this quickly, somebody still pays the bill. Usually it shows up quietly inside renewal quotes next quarter.\"\n"
                 f"- Total spoken words across all turns MUST be between {spec['min_words']} and {spec['max_words']}.\n"
                 f"- Section pacing: {act_plan}\n"
                 f"Speakers MUST alternate naturally between ONLY 'maya' and '{guest_row['id']}'.\n"
@@ -425,6 +487,24 @@ def generate_episode_script(
                 options=ollama_opts,
             )
             last_errors = validate_script(script, fact_sheet, mode, guest_row["id"])
+            # If the ONLY failure is word count being too short, surgically expand short turns
+            # instead of discarding the entire valid script and starting over from scratch.
+            if (
+                len(last_errors) == 1
+                and last_errors[0].startswith("Word count ")
+                and _count_script_words(script) < spec["min_words"]
+            ):
+                logger.info(
+                    f"Attempt {attempt + 1}/3 valid except word count ({_count_script_words(script)} < {spec['min_words']}); "
+                    "running targeted turn-expansion pass..."
+                )
+                try:
+                    script = _expand_short_turns(script, fact_sheet, spec, system_prompt, ollama_opts)
+                    last_errors = validate_script(script, fact_sheet, mode, guest_row["id"])
+                    logger.info(f"After turn expansion: {_count_script_words(script)} words (errors={last_errors})")
+                except Exception as exp_err:
+                    logger.warning(f"Turn expansion pass failed: {exp_err}")
+
             if not last_errors:
                 script["selected_title"] = select_best_title(
                     script.get("title_candidates") or [], recent_titles, fact_sheet
