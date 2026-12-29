@@ -368,21 +368,48 @@ def generate_episode_script(
         )
         outline = query_ollama_json(prompt=outline_prompt, system=system_prompt, timeout=180)
 
-        # Pass 2: Full structured script with up to 2 validation retries
+        # Pass 2: Full structured script with explicit act-by-act turn/word budgets + Ollama token headroom
+        if mode == "midroll_8m":
+            target_turns = 54
+            words_per_turn = "21-24"
+            act_plan = (
+                "Act 1 Cold Open: turns 1-6 | Act 2 Verified Facts: turns 7-16 | "
+                "Act 3 Round 1 Clash: turns 17-30 | Act 4 Round 2 Twist: turns 31-44 | "
+                "Act 5 Verdict + Comment Question: turns 45-54 (midroll_break_after_turn=28)."
+            )
+            ollama_opts = {"num_predict": 6144, "num_ctx": 8192, "temperature": 0.6}
+        else:
+            target_turns = 32
+            words_per_turn = "22-25"
+            act_plan = (
+                "Act 1 Cold Open: turns 1-4 | Act 2 Verified Facts: turns 5-10 | "
+                "Act 3 Round 1 Clash: turns 11-19 | Act 4 Round 2 Twist: turns 20-26 | "
+                "Act 5 Verdict + Comment Question: turns 27-32."
+            )
+            ollama_opts = {"num_predict": 4096, "num_ctx": 8192, "temperature": 0.6}
+
         last_errors: List[str] = []
         for attempt in range(3):
             retry_note = ""
             if last_errors:
                 retry_note = (
-                    "\nPREVIOUS ATTEMPT FAILED VALIDATION — FIX ALL OF THESE:\n- "
+                    "\nCRITICAL — PREVIOUS ATTEMPT FAILED VALIDATION. FIX EVERY ISSUE BELOW:\n- "
                     + "\n- ".join(last_errors)
+                    + f"\nDo NOT write a short summary. Emit ALL {target_turns} full spoken turns "
+                    f"(each {words_per_turn} words, 2 full natural sentences) so total words hit "
+                    f"{spec['min_words']}-{spec['max_words']}."
                 )
             script_prompt = (
                 f"Generate the complete podcast script JSON for {series_row['title']} Episode {episode_number}.\n"
-                f"target_mode={mode} ({spec['min_turns']}-{spec['max_turns']} turns, {spec['min_words']}-{spec['max_words']} spoken words total).\n"
-                f"Speakers MUST ONLY be 'maya' or '{guest_row['id']}'.\n"
+                f"target_mode={mode}\n"
+                f"HARD LENGTH REQUIREMENT:\n"
+                f"- Write EXACTLY {target_turns} turns numbered id 1..{target_turns} (allowed: {spec['min_turns']}-{spec['max_turns']}).\n"
+                f"- Each turn's 'text' MUST be {words_per_turn} spoken words (2 complete conversational sentences).\n"
+                f"- Total spoken words across all turns MUST be between {spec['min_words']} and {spec['max_words']}.\n"
+                f"- Section pacing: {act_plan}\n"
+                f"Speakers MUST alternate naturally between ONLY 'maya' and '{guest_row['id']}'.\n"
                 f"Expressions MUST be one of: neutral, talking, skeptical, smiling.\n"
-                f"Hook style: {hook_style}. Structure across Cold Open, Verified Facts, Round 1 Clash, Round 2 Twist, Verdict + Comment Question.\n"
+                f"Hook style: {hook_style}.\n"
                 f"Outline: {json.dumps(outline)}\n"
                 f"fact_sheet_json: {json.dumps(fact_sheet)}\n"
                 "Return strict JSON with keys: title_candidates (5 strings, 45-62 chars each), thumbnail_text (2-4 words), "
@@ -391,7 +418,12 @@ def generate_episode_script(
                 "shorts (list of 3 {label, title, start_turn, end_turn, cta_line})."
                 f"{retry_note}"
             )
-            script = query_ollama_json(prompt=script_prompt, system=system_prompt, timeout=240)
+            script = query_ollama_json(
+                prompt=script_prompt,
+                system=system_prompt,
+                timeout=300,
+                options=ollama_opts,
+            )
             last_errors = validate_script(script, fact_sheet, mode, guest_row["id"])
             if not last_errors:
                 script["selected_title"] = select_best_title(

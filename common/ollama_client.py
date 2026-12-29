@@ -58,6 +58,7 @@ def query_ollama(
     enforce_json: bool = True,
     timeout: int = 240,
     api_url: Optional[str] = None,
+    options: Optional[Dict[str, Any]] = None,
 ) -> str:
     """
     Sends a generation request to the local/remote Ollama instance.
@@ -80,6 +81,8 @@ def query_ollama(
             payload["system"] = system
         if enforce_json:
             payload["format"] = "json"
+        if options:
+            payload["options"] = options
 
         try:
             resp = requests.post(endpoint, json=payload, timeout=timeout)
@@ -176,6 +179,7 @@ def query_ollama_json(
     model: Optional[str] = None,
     fallback_models: Optional[List[str]] = None,
     timeout: int = 240,
+    options: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Queries Ollama and parses the response into a structured JSON dict."""
     raw_response = query_ollama(
@@ -185,5 +189,6 @@ def query_ollama_json(
         fallback_models=fallback_models,
         enforce_json=True,
         timeout=timeout,
+        options=options,
     )
     return extract_json(raw_response)
