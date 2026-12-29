@@ -29,6 +29,11 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from common.env_loader import load_project_env
+from podcast.asset_validator import (
+    adjust_generation_params,
+    validate_portrait,
+    validate_studio_plate,
+)
 
 load_project_env()
 
@@ -353,23 +358,151 @@ def _generate_with_comfyui(
 # Public Asset Orchestration
 # -----------------------------------------------------------------------------
 
+def _generate_validated_asset(
+    comfy_url: str,
+    checkpoint: str,
+    output_path: Path,
+    prompt: str,
+    negative_prompt: str,
+    seed: int,
+    expr: str,
+    seat: Optional[str] = None,
+    ref_image: Optional[Path] = None,
+    neutral_path: Optional[Path] = None,
+    denoise: float = 1.0,
+    steps: int = 24,
+    cfg: float = 6.0,
+    max_attempts: int = 3,
+) -> Tuple[Optional[Path], Dict[str, Any]]:
+    """
+    Generates an asset via ComfyUI, validates it, and if validation fails,
+    adjusts parameters and retries up to max_attempts. Keeps the best-scoring candidate.
+    """
+    tmp_path = output_path.with_suffix(".candidate.png")
+    best_score = -1.0
+    best_path: Optional[Path] = None
+    best_report: Dict[str, Any] = {"passed": False, "score": 0.0, "codes": ["generation_failed"], "reasons": ["No candidate rendered"], "attempts": 0}
+
+    cur_prompt = prompt
+    cur_neg = negative_prompt
+    cur_seed = seed
+    cur_steps = steps
+    cur_cfg = cfg
+    cur_denoise = denoise
+    attempt_history: List[Dict[str, Any]] = []
+
+    for attempt in range(1, max(1, max_attempts) + 1):
+        logger.info(
+            f"[Validate/Gen] {output_path.parent.name}/{output_path.name} "
+            f"attempt {attempt}/{max_attempts} (seed={cur_seed}, steps={cur_steps}, cfg={cur_cfg}, denoise={cur_denoise})"
+        )
+        rendered = _generate_with_comfyui(
+            comfy_url=comfy_url,
+            checkpoint=checkpoint,
+            prompt=cur_prompt,
+            negative_prompt=cur_neg,
+            seed=cur_seed,
+            output_path=tmp_path,
+            ref_image=ref_image,
+            denoise=cur_denoise,
+            steps=cur_steps,
+            cfg=cur_cfg,
+        )
+        if not rendered or not rendered.exists():
+            attempt_history.append({"attempt": attempt, "passed": False, "reasons": ["ComfyUI returned no image"]})
+            cur_seed += 17
+            continue
+
+        if expr == "studio":
+            val = validate_studio_plate(rendered)
+        else:
+            val = validate_portrait(
+                image_path=rendered,
+                seat=seat or "left",
+                expression=expr,
+                studio_plate_path=STUDIO_PLATE_PATH,
+                neutral_path=neutral_path if expr != "neutral" else None,
+            )
+
+        params_used = {"seed": cur_seed, "steps": cur_steps, "cfg": cur_cfg, "denoise": cur_denoise}
+        attempt_history.append({"attempt": attempt, "params": params_used, **val})
+
+        if val["score"] > best_score:
+            best_score = val["score"]
+            best_report = {**val, "attempts": attempt, "final_params": params_used, "history": attempt_history}
+            if best_path and best_path.exists():
+                try:
+                    best_path.unlink()
+                except Exception:
+                    pass
+            best_candidate = output_path.with_suffix(".best.png")
+            rendered.replace(best_candidate)
+            best_path = best_candidate
+        else:
+            try:
+                rendered.unlink()
+            except Exception:
+                pass
+
+        if val["passed"]:
+            logger.info(f"[PASS] {output_path.parent.name}/{output_path.name} passed on attempt {attempt} (score={val['score']})")
+            break
+
+        logger.warning(
+            f"[RETRY] {output_path.parent.name}/{output_path.name} failed validation on attempt {attempt}: "
+            f"{'; '.join(val['reasons'])}"
+        )
+        if attempt < max_attempts:
+            adj = adjust_generation_params(
+                codes=val["codes"],
+                expression=expr,
+                seat=seat or "left",
+                prompt=cur_prompt,
+                negative_prompt=cur_neg,
+                seed=cur_seed,
+                steps=cur_steps,
+                cfg=cur_cfg,
+                denoise=cur_denoise,
+            )
+            cur_seed = adj["seed"]
+            cur_steps = adj["steps"]
+            cur_cfg = adj["cfg"]
+            cur_denoise = adj["denoise"]
+            cur_prompt = adj["prompt"]
+            cur_neg = adj["negative_prompt"]
+
+    if best_path and best_path.exists():
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        best_path.replace(output_path)
+        return output_path, best_report
+
+    if tmp_path.exists():
+        try:
+            tmp_path.unlink()
+        except Exception:
+            pass
+    best_report["history"] = attempt_history
+    return None, best_report
+
+
 def ensure_assets(
     targets: Optional[List[str]] = None,
     regenerate: bool = False,
     placeholder_only: bool = False,
     seed_override: Optional[int] = None,
     expr_denoise: float = 0.48,
+    max_attempts: int = 3,
+    validate: bool = True,
 ) -> Dict[str, Any]:
     """
     Generates missing (or forced-regenerated) studio plate and character portraits.
-    Returns a summary dict with lists of generated, skipped, and backend used.
+    When ComfyUI is used and validate=True, each generated image is checked and
+    retried with adjusted parameters up to max_attempts if validation fails.
     """
     cfg = load_prompts()
     neg_prompt = cfg.get("negative_prompt", "")
-    ref_strength = float(cfg.get("reference_strength", 0.80))
     characters = cfg.get("characters", {})
 
-    # Determine selected targets
     raw_targets = [t.strip().lower() for t in (targets or ["all"]) if t.strip()]
     want_all = "all" in raw_targets
     want_studio = want_all or "studio" in raw_targets
@@ -379,12 +512,14 @@ def ensure_assets(
     use_comfy = bool(comfy_url and checkpoint)
 
     if use_comfy:
-        logger.info(f"Using ComfyUI ({comfy_url}) with checkpoint '{checkpoint}'")
+        logger.info(f"Using ComfyUI ({comfy_url}) with checkpoint '{checkpoint}' (validate={validate}, max_attempts={max_attempts})")
     else:
         logger.info("Using studio-framed Pillow placeholder generator (ComfyUI offline or --placeholder-only)")
 
     generated: List[str] = []
     skipped: List[str] = []
+    validation_report: Dict[str, Any] = {}
+    failed_assets: List[str] = []
 
     # 1. Master Studio Plate
     if want_studio:
@@ -395,14 +530,29 @@ def ensure_assets(
             seed = seed_override if seed_override is not None else int(sp_cfg.get("seed", 1001))
             out = None
             if use_comfy:
-                out = _generate_with_comfyui(
-                    comfy_url=comfy_url,
-                    checkpoint=checkpoint,
-                    prompt=sp_cfg["prompt"],
-                    negative_prompt=neg_prompt,
-                    seed=seed,
-                    output_path=STUDIO_PLATE_PATH,
-                )
+                if validate:
+                    out, rep = _generate_validated_asset(
+                        comfy_url=comfy_url,
+                        checkpoint=checkpoint,
+                        output_path=STUDIO_PLATE_PATH,
+                        prompt=sp_cfg["prompt"],
+                        negative_prompt=neg_prompt,
+                        seed=seed,
+                        expr="studio",
+                        max_attempts=max_attempts,
+                    )
+                    validation_report["studio_plate"] = rep
+                    if not rep.get("passed"):
+                        failed_assets.append("studio_plate")
+                else:
+                    out = _generate_with_comfyui(
+                        comfy_url=comfy_url,
+                        checkpoint=checkpoint,
+                        prompt=sp_cfg["prompt"],
+                        negative_prompt=neg_prompt,
+                        seed=seed,
+                        output_path=STUDIO_PLATE_PATH,
+                    )
             if not out:
                 out = render_studio_plate_placeholder(STUDIO_PLATE_PATH)
             generated.append(str(out))
@@ -447,16 +597,36 @@ def ensure_assets(
                 else:
                     ref_img = neutral_path if neutral_path.exists() else None
                     denoise = max(0.25, min(0.75, float(expr_denoise)))
-                out = _generate_with_comfyui(
-                    comfy_url=comfy_url,
-                    checkpoint=checkpoint,
-                    prompt=char_cfg["expressions"][expr],
-                    negative_prompt=neg_prompt,
-                    seed=base_seed,
-                    output_path=out_path,
-                    ref_image=ref_img,
-                    denoise=denoise,
-                )
+
+                if validate:
+                    out, rep = _generate_validated_asset(
+                        comfy_url=comfy_url,
+                        checkpoint=checkpoint,
+                        output_path=out_path,
+                        prompt=char_cfg["expressions"][expr],
+                        negative_prompt=neg_prompt,
+                        seed=base_seed,
+                        expr=expr,
+                        seat=char_cfg["seat"],
+                        ref_image=ref_img,
+                        neutral_path=neutral_path if expr != "neutral" else None,
+                        denoise=denoise,
+                        max_attempts=max_attempts,
+                    )
+                    validation_report[f"{char_id}:{expr}"] = rep
+                    if not rep.get("passed"):
+                        failed_assets.append(f"{char_id}:{expr}")
+                else:
+                    out = _generate_with_comfyui(
+                        comfy_url=comfy_url,
+                        checkpoint=checkpoint,
+                        prompt=char_cfg["expressions"][expr],
+                        negative_prompt=neg_prompt,
+                        seed=base_seed,
+                        output_path=out_path,
+                        ref_image=ref_img,
+                        denoise=denoise,
+                    )
             if not out:
                 out = render_portrait_placeholder(
                     output_path=out_path,
@@ -467,11 +637,19 @@ def ensure_assets(
                 )
             generated.append(str(out))
 
+    report_path = PODCAST_ROOT / "output" / "asset_validation_report.json"
+    if validation_report:
+        report_path.parent.mkdir(parents=True, exist_ok=True)
+        report_path.write_text(json.dumps(validation_report, indent=2), encoding="utf-8")
+
     return {
         "backend": "comfyui" if use_comfy else "placeholder",
         "checkpoint": checkpoint,
         "generated_count": len(generated),
         "skipped_count": len(skipped),
+        "failed_validation_count": len(failed_assets),
+        "failed_validation": failed_assets,
+        "validation_report_path": str(report_path) if validation_report else None,
         "generated": generated,
         "skipped": skipped,
     }
@@ -486,6 +664,8 @@ def main() -> None:
     parser.add_argument("--placeholder-only", action="store_true", help="Skip ComfyUI and render studio-framed placeholders")
     parser.add_argument("--seed", type=int, default=None, help="Optional seed override for deterministic rerolls")
     parser.add_argument("--expr-denoise", type=float, default=0.48, help="Img2img denoise for talking/skeptical/smiling from neutral.png (0.25-0.75)")
+    parser.add_argument("--max-attempts", type=int, default=3, help="Max validate-adjust-retry attempts per asset")
+    parser.add_argument("--no-validate", action="store_true", help="Skip automated image validation & auto-retry")
     args = parser.parse_args()
 
     targets = [t.strip() for t in args.target.split(",") if t.strip()]
@@ -495,6 +675,8 @@ def main() -> None:
         placeholder_only=args.placeholder_only,
         seed_override=args.seed,
         expr_denoise=args.expr_denoise,
+        max_attempts=args.max_attempts,
+        validate=not args.no_validate,
     )
     print(json.dumps(result, indent=2))
 
