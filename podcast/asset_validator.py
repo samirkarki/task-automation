@@ -165,6 +165,7 @@ def validate_portrait(
     expression: str,
     studio_plate_path: Optional[Path] = STUDIO_PLATE_PATH,
     neutral_path: Optional[Path] = None,
+    framing: str = "halfbody",
 ) -> Dict[str, Any]:
     """Validates a generated character portrait and returns pass/fail, score, codes, reasons, metrics."""
     codes: List[str] = []
@@ -242,14 +243,16 @@ def validate_portrait(
                 reasons.append(f"Expected right-seat framing (cx >= 0.38), got cx={cx:.2f}")
                 score -= 0.30
 
-            # Head scale check for medium close-up
-            if fh_ratio < 0.11:
+            # Head scale check: half-body framing needs smaller head so hands/torso fit
+            min_fh = 0.09 if framing == "halfbody" else 0.11
+            max_fh = 0.38 if framing == "halfbody" else 0.68
+            if fh_ratio < min_fh:
                 codes.append("face_too_small")
-                reasons.append(f"Face too small for medium close-up (h_ratio={fh_ratio:.2f})")
+                reasons.append(f"Face too small for {framing} framing (h_ratio={fh_ratio:.2f} < {min_fh})")
                 score -= 0.30
-            elif fh_ratio > 0.68:
+            elif fh_ratio > max_fh:
                 codes.append("face_too_large")
-                reasons.append(f"Face too large / cropped (h_ratio={fh_ratio:.2f})")
+                reasons.append(f"Face too large for {framing} framing (h_ratio={fh_ratio:.2f} > {max_fh}); need room for hands/shoulders")
                 score -= 0.25
     else:
         ok_subj, skin_ratio = _detect_subject_fallback(rgb, seat)

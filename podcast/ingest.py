@@ -134,6 +134,13 @@ def compute_rpm_score(text: str) -> float:
     for kw, weight in RPM_KEYWORDS.items():
         if kw in low:
             score += weight
+    # Strongly prefer articles with concrete verified numbers / dollars / percentages
+    if _PCT_RE.search(text or ""):
+        score += 18.0
+    if re.search(r"(?:\$|£|€)\s?\d+", text or ""):
+        score += 18.0
+    if len(_NUM_RE.findall(text or "")) >= 2:
+        score += 10.0
     return min(100.0, round(score, 1))
 
 

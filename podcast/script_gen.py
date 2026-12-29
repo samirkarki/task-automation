@@ -34,6 +34,8 @@ LAYOUT_PRESETS = [
     "editorial_dynamic",
 ]
 VALID_EXPRESSIONS = {"neutral", "talking", "skeptical", "smiling"}
+VALID_GESTURES = {"open_explain", "emphasize_point", "lean_in_challenge", "calm_neutral", "wry_shrug"}
+VALID_LISTENER_REACTIONS = {"listening_idle", "nodding_agree", "skeptical_listen", "wry_smile"}
 
 TARGET_SPECS: Dict[str, Dict[str, Any]] = {
     "standard_5m": {"min_words": 700, "max_words": 760, "min_turns": 28, "max_turns": 36},
@@ -163,6 +165,11 @@ def select_best_title(
         headline = (fact_sheet.get("headline") or "Who Actually Pays When Costs Shift").strip()
         return headline[:62]
     best = max(valid, key=_score)
+    # Prevent ultra-short vague titles like "Who Actually Builds AI?" (23 chars)
+    if len(best) < 38 and fact_sheet.get("headline"):
+        alt = str(fact_sheet["headline"]).strip()
+        if len(alt) >= 38:
+            best = alt
     if len(best) > 62:
         best = best[:59].rstrip(" ,;:-") + "..."
     return best
@@ -191,6 +198,15 @@ def validate_script(
             errors.append(f"Turn {i} has invalid speaker '{t.get('speaker')}'.")
         if t.get("expression") not in VALID_EXPRESSIONS:
             t["expression"] = "neutral"
+        if t.get("gesture") not in VALID_GESTURES:
+            t["gesture"] = "open_explain" if t["expression"] == "talking" else "calm_neutral"
+        if t.get("listener_reaction") not in VALID_LISTENER_REACTIONS:
+            t["listener_reaction"] = "skeptical_listen" if t["expression"] == "skeptical" else "listening_idle"
+        try:
+            beat = float(t.get("reaction_beat_sec") or 0.0)
+            t["reaction_beat_sec"] = round(max(0.0, min(2.0, beat)), 2)
+        except Exception:
+            t["reaction_beat_sec"] = 0.0
         txt = (t.get("text") or "").strip()
         if not txt:
             errors.append(f"Turn {i} has empty text.")
@@ -219,9 +235,17 @@ def validate_script(
     if target_mode == "midroll_8m" and script.get("midroll_break_after_turn") is None:
         errors.append("midroll_8m requires 'midroll_break_after_turn'.")
 
-    # Ensure sources exist when making claims
+    # Ensure sources always include specific article headline & URL when available
+    src_name = fact_sheet.get("source_name") or ""
+    src_url = fact_sheet.get("source_url") or ""
+    src_headline = fact_sheet.get("headline") or ""
+    canonical_src = " — ".join(p for p in [src_name, src_headline] if p)
+    if src_url:
+        canonical_src = f"{canonical_src} ({src_url})" if canonical_src else src_url
     if not script.get("sources"):
-        script["sources"] = [fact_sheet.get("source_name") or fact_sheet.get("source_url") or "Verified Source"]
+        script["sources"] = [canonical_src or "Verified Source"]
+    elif src_url and not any(src_url in str(s) for s in script["sources"]):
+        script["sources"].append(canonical_src)
 
     return errors
 
@@ -476,7 +500,10 @@ def generate_episode_script(
                 f"fact_sheet_json: {json.dumps(fact_sheet)}\n"
                 "Return strict JSON with keys: title_candidates (5 strings, 45-62 chars each), thumbnail_text (2-4 words), "
                 "description_summary, pinned_comment, sources (list), midroll_break_after_turn (int or null), "
-                "turns (list of {id, speaker, expression, text, pause_ms, broll_cue, stat_callout}), "
+                "turns (list of {id, speaker, expression, gesture, listener_reaction, reaction_beat_sec, text, pause_ms, broll_cue, stat_callout}), "
+                "gesture in [open_explain, emphasize_point, lean_in_challenge, calm_neutral, wry_shrug], "
+                "listener_reaction in [listening_idle, nodding_agree, skeptical_listen, wry_smile], "
+                "reaction_beat_sec (0.0 normally, or 1.2-1.6 on punchline/clash turns), "
                 "shorts (list of 3 {label, title, start_turn, end_turn, cta_line})."
                 f"{retry_note}"
             )

@@ -422,6 +422,22 @@ def _generate_with_comfyui(
 # Public Asset Orchestration
 # -----------------------------------------------------------------------------
 
+def _apply_framing_prompt(prompt: str, seat: str, framing: str, cfg: Dict[str, Any]) -> str:
+    profiles = cfg.get("framing_profiles", {})
+    prof = profiles.get(framing) or {}
+    prefix = prof.get("prefix", "")
+    suffix = prof.get("suffix", "")
+    gaze = (
+        "looking slightly right toward the guest across the frame, "
+        if seat == "left"
+        else "looking slightly left toward the host across the frame, "
+    )
+    out = prompt
+    if framing == "halfbody":
+        out = out.replace("medium close-up", "waist-up medium shot").replace("Medium close-up", "Waist-up medium shot")
+    return f"{prefix}{gaze}{out}{suffix}".strip()
+
+
 def _generate_validated_asset(
     comfy_url: str,
     checkpoint: str,
@@ -440,6 +456,7 @@ def _generate_validated_asset(
     scheduler: Optional[str] = None,
     fast_model: Optional[bool] = None,
     max_attempts: int = 3,
+    framing: str = "halfbody",
 ) -> Tuple[Optional[Path], Dict[str, Any]]:
     """
     Generates an asset via ComfyUI, validates it, and if validation fails,
@@ -496,6 +513,7 @@ def _generate_validated_asset(
                 expression=expr,
                 studio_plate_path=STUDIO_PLATE_PATH,
                 neutral_path=neutral_path if expr != "neutral" else None,
+                framing=framing,
             )
 
         params_used = {
@@ -578,6 +596,7 @@ def ensure_assets(
     expr_denoise: float = 0.48,
     max_attempts: int = 3,
     validate: bool = True,
+    framing: str = "halfbody",
 ) -> Dict[str, Any]:
     """
     Generates missing (or forced-regenerated) studio plate and character portraits.
@@ -684,12 +703,15 @@ def ensure_assets(
                         ref_img = neutral_path if neutral_path.exists() else None
                         denoise = max(0.25, min(0.75, float(expr_denoise)))
 
+                    framed_prompt = _apply_framing_prompt(
+                        char_cfg["expressions"][expr], char_cfg["seat"], framing, cfg
+                    )
                     if validate:
                         out, rep = _generate_validated_asset(
                             comfy_url=comfy_url,
                             checkpoint=checkpoint,
                             output_path=out_path,
-                            prompt=char_cfg["expressions"][expr],
+                            prompt=framed_prompt,
                             negative_prompt=neg_prompt,
                             seed=base_seed,
                             expr=expr,
@@ -698,6 +720,7 @@ def ensure_assets(
                             neutral_path=neutral_path if expr != "neutral" else None,
                             denoise=denoise,
                             max_attempts=max_attempts,
+                            framing=framing,
                         )
                         validation_report[f"{char_id}:{expr}"] = rep
                         if not rep.get("passed"):
@@ -706,7 +729,7 @@ def ensure_assets(
                         out = _generate_with_comfyui(
                             comfy_url=comfy_url,
                             checkpoint=checkpoint,
-                            prompt=char_cfg["expressions"][expr],
+                            prompt=framed_prompt,
                             negative_prompt=neg_prompt,
                             seed=base_seed,
                             output_path=out_path,
@@ -755,6 +778,7 @@ def main() -> None:
     parser.add_argument("--expr-denoise", type=float, default=0.48, help="Img2img denoise for talking/skeptical/smiling from neutral.png (0.25-0.75)")
     parser.add_argument("--max-attempts", type=int, default=3, help="Max validate-adjust-retry attempts per asset")
     parser.add_argument("--no-validate", action="store_true", help="Skip automated image validation & auto-retry")
+    parser.add_argument("--framing", type=str, choices=["halfbody", "closeup"], default="halfbody", help="Portrait framing: halfbody (room for gestures/hands) or closeup")
     args = parser.parse_args()
 
     targets = [t.strip() for t in args.target.split(",") if t.strip()]
@@ -766,6 +790,7 @@ def main() -> None:
         expr_denoise=args.expr_denoise,
         max_attempts=args.max_attempts,
         validate=not args.no_validate,
+        framing=args.framing,
     )
     print(json.dumps(result, indent=2))
 

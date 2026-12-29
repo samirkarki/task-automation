@@ -1,6 +1,23 @@
 {
   "negative_prompt": "facing camera straight on, studio white background, harsh flash, neon cyberpunk lighting, distorted microphone, extra fingers, text overlay, watermark, plastic airbrushed skin",
   "reference_strength": 0.80,
+  "gesture_pose_map": {
+    "open_explain": "pose_01",
+    "emphasize_point": "pose_02",
+    "lean_in_challenge": "pose_03",
+    "calm_neutral": "pose_01",
+    "wry_shrug": "pose_04"
+  },
+  "framing_profiles": {
+    "halfbody": {
+      "prefix": "Waist-up medium shot behind a dark walnut podcast desk with comfortable headroom above the head, both shoulders, forearms, and hands naturally visible near desk level for gestures, ",
+      "suffix": ", half-body broadcast podcast framing, hands visible, natural relaxed posture, sharp focus"
+    },
+    "closeup": {
+      "prefix": "Medium close-up head-and-shoulders shot, ",
+      "suffix": ""
+    }
+  },
   "studio_plate": {
     "seed": 1001,
     "prompt": "Photorealistic empty symmetrical two-seat broadcast podcast studio, wide 16:9 establishing plate, dark walnut acoustic slat back wall with warm recessed shelf lighting on the left and a neutral subtle recessed wall strip on the right ready for colored accent glow, sleek dark walnut podcast desk spanning the lower foreground with two matte-black dynamic broadcast microphones on low-profile boom arms positioned left and right, warm 3400K key light ambience, subtle cool 5600K slate rim lighting, 35mm cinema lens, shallow depth of field, broadcast television aesthetic, ultra clean, no people, no text, no logos"

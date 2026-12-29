@@ -38,6 +38,7 @@ from podcast.db import (
     update_episode,
     update_job,
 )
+from podcast.director import build_shotlist
 from podcast.generate_assets import free_comfyui_vram
 from podcast.ingest import ingest_topic_for_series
 from podcast.render import build_upload_manifest, publish_for_review, render_episode_bundle
@@ -57,6 +58,7 @@ def run_episode_pipeline(
     publish: bool = False,
     privacy: Optional[str] = None,
     job_id: Optional[str] = None,
+    max_turns: Optional[int] = None,
     db_path: Path = DB_PATH,
     on_stage: Optional[Callable[[str], None]] = None,
 ) -> Dict[str, Any]:
@@ -127,8 +129,26 @@ def run_episode_pipeline(
             shorts_json=json.dumps(script.get("shorts", []), ensure_ascii=False),
         )
 
+        if max_turns and max_turns > 0:
+            logger.info(f"[{run_id}] Pilot mode: trimming script to first {max_turns} turns.")
+            script["turns"] = script.get("turns", [])[:max_turns]
+
         if dry_run:
             _stage("manifest_only")
+            fake_timeline = {
+                "turns": [
+                    {**t, "start_sec": (i - 1) * 8.0, "duration_sec": 7.7}
+                    for i, t in enumerate(script.get("turns", []), start=1)
+                ]
+            }
+            shotlist_path = output_dir / "shotlist.json"
+            build_shotlist(
+                script=script,
+                timeline=fake_timeline,
+                guest_id=guest_row["id"],
+                layout_preset=script.get("layout_preset", "editorial_dynamic"),
+                output_path=shotlist_path,
+            )
             manifest_path = build_upload_manifest(
                 series_row=series_row,
                 guest_row=guest_row,
@@ -152,6 +172,7 @@ def run_episode_pipeline(
                 "layout_preset": script.get("layout_preset"),
                 "output_dir": str(output_dir),
                 "script_path": str(script_path),
+                "shotlist_path": str(shotlist_path),
                 "manifest_path": str(manifest_path),
                 "manual_review_required": bool(script.get("manual_review_required", False)),
                 "dry_run": True,
@@ -166,7 +187,17 @@ def run_episode_pipeline(
             target_mode=resolved_mode,
         )
 
-        # Stage 4: FFmpeg + Pillow Render
+        # Stage 3b: Conversational Director (shotlist.json with L-cuts, gestures & 2-line caption chunks)
+        _stage("directing")
+        shotlist = build_shotlist(
+            script=script,
+            timeline=timeline,
+            guest_id=guest_row["id"],
+            layout_preset=script.get("layout_preset", "editorial_dynamic"),
+            output_path=output_dir / "shotlist.json",
+        )
+
+        # Stage 4: Dual-Live-Video FFmpeg + Pillow Render
         _stage("rendering")
         artifacts = render_episode_bundle(
             series_row=series_row,
@@ -176,6 +207,7 @@ def run_episode_pipeline(
             timeline=timeline,
             output_dir=output_dir,
             target_mode=resolved_mode,
+            shotlist=shotlist,
         )
         update_episode(
             ep_id,
@@ -227,9 +259,10 @@ def main() -> None:
     parser.add_argument("--series", type=str, required=True, help="Series slug or ID (e.g. ai-cloud-economics)")
     parser.add_argument("--topic-url", type=str, default=None, help="Optional direct article URL")
     parser.add_argument("--target-mode", type=str, choices=["standard_5m", "midroll_8m"], default=None)
-    parser.add_argument("--dry-run", action="store_true", help="Run ingest + script validation + manifest without TTS/FFmpeg")
+    parser.add_argument("--dry-run", action="store_true", help="Run ingest + script validation + shotlist + manifest without TTS/FFmpeg")
     parser.add_argument("--publish", action="store_true", help="Upload episode + Shorts for review (unlisted/private)")
     parser.add_argument("--privacy", type=str, choices=["unlisted", "private", "public"], default="unlisted")
+    parser.add_argument("--max-turns", type=int, default=None, help="Pilot test mode: render only the first N turns")
     args = parser.parse_args()
 
     res = run_episode_pipeline(
@@ -239,6 +272,7 @@ def main() -> None:
         dry_run=args.dry_run,
         publish=args.publish,
         privacy=args.privacy,
+        max_turns=args.max_turns,
     )
     print(json.dumps(res, indent=2, ensure_ascii=False))
 
