@@ -38,6 +38,7 @@ from podcast.db import (
     update_episode,
     update_job,
 )
+from podcast.generate_assets import free_comfyui_vram
 from podcast.ingest import ingest_topic_for_series
 from podcast.render import build_upload_manifest, publish_for_review, render_episode_bundle
 from podcast.script_gen import generate_episode_script
@@ -101,8 +102,10 @@ def run_episode_pipeline(
         )
         update_episode(ep_id, db_path=db_path, topic_id=int(topic_row["id"]))
 
-        # Stage 2: Script Generation (Ollama -> VRAM evicted in finally)
+        # Stage 2: Script Generation (free residual ComfyUI VRAM first; Ollama evicted in finally)
         _stage("scripting")
+        if not dry_run:
+            free_comfyui_vram()
         script = generate_episode_script(
             series_row=series_row,
             guest_row=guest_row,
@@ -213,6 +216,9 @@ def run_episode_pipeline(
         if job_id:
             update_job(job_id, db_path=db_path, stage="failed", status="failed", error=str(exc))
         raise
+    finally:
+        if not dry_run:
+            free_comfyui_vram()
 
 
 def main() -> None:

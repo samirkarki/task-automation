@@ -228,6 +228,29 @@ def _find_comfyui_endpoint() -> Optional[str]:
     return None
 
 
+def free_comfyui_vram(comfy_url: Optional[str] = None) -> bool:
+    """
+    Asks ComfyUI to unload models and free residual GPU VRAM via POST /free.
+    Safe to call when ComfyUI is offline (returns False without raising).
+    """
+    target_url = (comfy_url or _find_comfyui_endpoint() or "").rstrip("/")
+    if not target_url:
+        return False
+    try:
+        resp = requests.post(
+            f"{target_url}/free",
+            json={"unload_models": True, "free_memory": True},
+            timeout=10,
+        )
+        if resp.status_code == 200:
+            logger.info(f"[+] Freed ComfyUI GPU VRAM residual ({target_url}/free).")
+            return True
+        logger.debug(f"ComfyUI /free returned HTTP {resp.status_code} at {target_url}")
+    except Exception as e:
+        logger.debug(f"Could not free ComfyUI VRAM at {target_url}: {e}")
+    return False
+
+
 def _pick_comfyui_checkpoint(comfy_url: str) -> Optional[str]:
     try:
         r = requests.get(f"{comfy_url}/object_info/CheckpointLoaderSimple", timeout=6)
@@ -583,121 +606,125 @@ def ensure_assets(
     validation_report: Dict[str, Any] = {}
     failed_assets: List[str] = []
 
-    # 1. Master Studio Plate
-    if want_studio:
-        if STUDIO_PLATE_PATH.exists() and not regenerate:
-            skipped.append(str(STUDIO_PLATE_PATH))
-        else:
-            sp_cfg = cfg["studio_plate"]
-            seed = seed_override if seed_override is not None else int(sp_cfg.get("seed", 1001))
-            out = None
-            if use_comfy:
-                if validate:
-                    out, rep = _generate_validated_asset(
-                        comfy_url=comfy_url,
-                        checkpoint=checkpoint,
-                        output_path=STUDIO_PLATE_PATH,
-                        prompt=sp_cfg["prompt"],
-                        negative_prompt=neg_prompt,
-                        seed=seed,
-                        expr="studio",
-                        max_attempts=max_attempts,
-                    )
-                    validation_report["studio_plate"] = rep
-                    if not rep.get("passed"):
-                        failed_assets.append("studio_plate")
-                else:
-                    out = _generate_with_comfyui(
-                        comfy_url=comfy_url,
-                        checkpoint=checkpoint,
-                        prompt=sp_cfg["prompt"],
-                        negative_prompt=neg_prompt,
-                        seed=seed,
-                        output_path=STUDIO_PLATE_PATH,
-                    )
-            if not out:
-                out = render_studio_plate_placeholder(STUDIO_PLATE_PATH)
-            generated.append(str(out))
+    try:
+        # 1. Master Studio Plate
+        if want_studio:
+            if STUDIO_PLATE_PATH.exists() and not regenerate:
+                skipped.append(str(STUDIO_PLATE_PATH))
+            else:
+                sp_cfg = cfg["studio_plate"]
+                seed = seed_override if seed_override is not None else int(sp_cfg.get("seed", 1001))
+                out = None
+                if use_comfy:
+                    if validate:
+                        out, rep = _generate_validated_asset(
+                            comfy_url=comfy_url,
+                            checkpoint=checkpoint,
+                            output_path=STUDIO_PLATE_PATH,
+                            prompt=sp_cfg["prompt"],
+                            negative_prompt=neg_prompt,
+                            seed=seed,
+                            expr="studio",
+                            max_attempts=max_attempts,
+                        )
+                        validation_report["studio_plate"] = rep
+                        if not rep.get("passed"):
+                            failed_assets.append("studio_plate")
+                    else:
+                        out = _generate_with_comfyui(
+                            comfy_url=comfy_url,
+                            checkpoint=checkpoint,
+                            prompt=sp_cfg["prompt"],
+                            negative_prompt=neg_prompt,
+                            seed=seed,
+                            output_path=STUDIO_PLATE_PATH,
+                        )
+                if not out:
+                    out = render_studio_plate_placeholder(STUDIO_PLATE_PATH)
+                generated.append(str(out))
 
-    # 2. Characters (Maya + Guests)
-    for char_id, char_cfg in characters.items():
-        selected_exprs: List[str] = []
-        if want_all or char_id in raw_targets:
-            selected_exprs = list(EXPRESSIONS)
-        else:
-            for t in raw_targets:
-                if t.startswith(f"{char_id}:"):
-                    expr = t.split(":", 1)[1]
-                    if expr in EXPRESSIONS:
-                        selected_exprs.append(expr)
+        # 2. Characters (Maya + Guests)
+        for char_id, char_cfg in characters.items():
+            selected_exprs: List[str] = []
+            if want_all or char_id in raw_targets:
+                selected_exprs = list(EXPRESSIONS)
+            else:
+                for t in raw_targets:
+                    if t.startswith(f"{char_id}:"):
+                        expr = t.split(":", 1)[1]
+                        if expr in EXPRESSIONS:
+                            selected_exprs.append(expr)
 
-        if not selected_exprs:
-            continue
-
-        portraits_dir = PODCAST_ROOT / char_cfg["portraits_dir"]
-        neutral_path = portraits_dir / "neutral.png"
-        base_seed = seed_override if seed_override is not None else int(char_cfg.get("seed", 2001))
-
-        # Always generate neutral first if requested or missing
-        ordered_exprs = (["neutral"] if "neutral" in selected_exprs else []) + [
-            e for e in selected_exprs if e != "neutral"
-        ]
-        for expr in ordered_exprs:
-            out_path = portraits_dir / f"{expr}.png"
-            if out_path.exists() and not regenerate:
-                skipped.append(str(out_path))
+            if not selected_exprs:
                 continue
 
-            out = None
-            if use_comfy:
-                # Generate neutral.png via txt2img (NOT img2img from empty studio_plate.png),
-                # otherwise VAEEncode locks the empty wide-room geometry and suppresses the person.
-                # Then generate talking/skeptical/smiling via img2img from the character's neutral.png.
-                if expr == "neutral":
-                    ref_img = None
-                    denoise = 1.0
-                else:
-                    ref_img = neutral_path if neutral_path.exists() else None
-                    denoise = max(0.25, min(0.75, float(expr_denoise)))
+            portraits_dir = PODCAST_ROOT / char_cfg["portraits_dir"]
+            neutral_path = portraits_dir / "neutral.png"
+            base_seed = seed_override if seed_override is not None else int(char_cfg.get("seed", 2001))
 
-                if validate:
-                    out, rep = _generate_validated_asset(
-                        comfy_url=comfy_url,
-                        checkpoint=checkpoint,
+            # Always generate neutral first if requested or missing
+            ordered_exprs = (["neutral"] if "neutral" in selected_exprs else []) + [
+                e for e in selected_exprs if e != "neutral"
+            ]
+            for expr in ordered_exprs:
+                out_path = portraits_dir / f"{expr}.png"
+                if out_path.exists() and not regenerate:
+                    skipped.append(str(out_path))
+                    continue
+
+                out = None
+                if use_comfy:
+                    # Generate neutral.png via txt2img (NOT img2img from empty studio_plate.png),
+                    # otherwise VAEEncode locks the empty wide-room geometry and suppresses the person.
+                    # Then generate talking/skeptical/smiling via img2img from the character's neutral.png.
+                    if expr == "neutral":
+                        ref_img = None
+                        denoise = 1.0
+                    else:
+                        ref_img = neutral_path if neutral_path.exists() else None
+                        denoise = max(0.25, min(0.75, float(expr_denoise)))
+
+                    if validate:
+                        out, rep = _generate_validated_asset(
+                            comfy_url=comfy_url,
+                            checkpoint=checkpoint,
+                            output_path=out_path,
+                            prompt=char_cfg["expressions"][expr],
+                            negative_prompt=neg_prompt,
+                            seed=base_seed,
+                            expr=expr,
+                            seat=char_cfg["seat"],
+                            ref_image=ref_img,
+                            neutral_path=neutral_path if expr != "neutral" else None,
+                            denoise=denoise,
+                            max_attempts=max_attempts,
+                        )
+                        validation_report[f"{char_id}:{expr}"] = rep
+                        if not rep.get("passed"):
+                            failed_assets.append(f"{char_id}:{expr}")
+                    else:
+                        out = _generate_with_comfyui(
+                            comfy_url=comfy_url,
+                            checkpoint=checkpoint,
+                            prompt=char_cfg["expressions"][expr],
+                            negative_prompt=neg_prompt,
+                            seed=base_seed,
+                            output_path=out_path,
+                            ref_image=ref_img,
+                            denoise=denoise,
+                        )
+                if not out:
+                    out = render_portrait_placeholder(
                         output_path=out_path,
-                        prompt=char_cfg["expressions"][expr],
-                        negative_prompt=neg_prompt,
-                        seed=base_seed,
-                        expr=expr,
+                        display_name=char_cfg["display_name"],
                         seat=char_cfg["seat"],
-                        ref_image=ref_img,
-                        neutral_path=neutral_path if expr != "neutral" else None,
-                        denoise=denoise,
-                        max_attempts=max_attempts,
+                        expression=expr,
+                        accent_hex=char_cfg["accent_hex"],
                     )
-                    validation_report[f"{char_id}:{expr}"] = rep
-                    if not rep.get("passed"):
-                        failed_assets.append(f"{char_id}:{expr}")
-                else:
-                    out = _generate_with_comfyui(
-                        comfy_url=comfy_url,
-                        checkpoint=checkpoint,
-                        prompt=char_cfg["expressions"][expr],
-                        negative_prompt=neg_prompt,
-                        seed=base_seed,
-                        output_path=out_path,
-                        ref_image=ref_img,
-                        denoise=denoise,
-                    )
-            if not out:
-                out = render_portrait_placeholder(
-                    output_path=out_path,
-                    display_name=char_cfg["display_name"],
-                    seat=char_cfg["seat"],
-                    expression=expr,
-                    accent_hex=char_cfg["accent_hex"],
-                )
-            generated.append(str(out))
+                generated.append(str(out))
+    finally:
+        if use_comfy:
+            free_comfyui_vram(comfy_url)
 
     report_path = PODCAST_ROOT / "output" / "asset_validation_report.json"
     if validation_report:
