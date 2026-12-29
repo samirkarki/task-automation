@@ -358,6 +358,7 @@ def ensure_assets(
     regenerate: bool = False,
     placeholder_only: bool = False,
     seed_override: Optional[int] = None,
+    expr_denoise: float = 0.48,
 ) -> Dict[str, Any]:
     """
     Generates missing (or forced-regenerated) studio plate and character portraits.
@@ -437,8 +438,15 @@ def ensure_assets(
 
             out = None
             if use_comfy:
-                ref_img = STUDIO_PLATE_PATH if expr == "neutral" else neutral_path
-                denoise = 0.68 if expr == "neutral" else max(0.15, min(0.85, 1.0 - ref_strength + 0.35))
+                # Generate neutral.png via txt2img (NOT img2img from empty studio_plate.png),
+                # otherwise VAEEncode locks the empty wide-room geometry and suppresses the person.
+                # Then generate talking/skeptical/smiling via img2img from the character's neutral.png.
+                if expr == "neutral":
+                    ref_img = None
+                    denoise = 1.0
+                else:
+                    ref_img = neutral_path if neutral_path.exists() else None
+                    denoise = max(0.25, min(0.75, float(expr_denoise)))
                 out = _generate_with_comfyui(
                     comfy_url=comfy_url,
                     checkpoint=checkpoint,
@@ -446,7 +454,7 @@ def ensure_assets(
                     negative_prompt=neg_prompt,
                     seed=base_seed,
                     output_path=out_path,
-                    ref_image=ref_img if ref_img.exists() else None,
+                    ref_image=ref_img,
                     denoise=denoise,
                 )
             if not out:
@@ -477,6 +485,7 @@ def main() -> None:
     parser.add_argument("--target", type=str, default="all", help="Comma-separated: all, studio, maya, daniel, claire, rohan, or char:expr")
     parser.add_argument("--placeholder-only", action="store_true", help="Skip ComfyUI and render studio-framed placeholders")
     parser.add_argument("--seed", type=int, default=None, help="Optional seed override for deterministic rerolls")
+    parser.add_argument("--expr-denoise", type=float, default=0.48, help="Img2img denoise for talking/skeptical/smiling from neutral.png (0.25-0.75)")
     args = parser.parse_args()
 
     targets = [t.strip() for t in args.target.split(",") if t.strip()]
@@ -485,6 +494,7 @@ def main() -> None:
         regenerate=args.regenerate,
         placeholder_only=args.placeholder_only,
         seed_override=args.seed,
+        expr_denoise=args.expr_denoise,
     )
     print(json.dumps(result, indent=2))
 
