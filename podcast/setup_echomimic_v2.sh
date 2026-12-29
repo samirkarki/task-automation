@@ -33,13 +33,17 @@ fi
 # shellcheck disable=SC1091
 source venv/bin/activate
 
-pip install --upgrade pip
+pip install --upgrade pip "setuptools<81" wheel
 python -c "import torch; print('torch:', torch.__version__, 'cuda:', torch.cuda.is_available())" 2>/dev/null \
     || pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu121
 
 # xformers strongly recommended for L4 24 GB VRAM headroom
 pip install xformers || echo "[!] xformers optional install skipped"
-pip install -r requirements.txt || true
+
+# Python 3.12 fix: OpenAI CLIP setup.py imports pkg_resources, which fails under
+# pip's isolated build env (setuptools>=82). Pre-install CLIP with --no-build-isolation.
+pip install --no-build-isolation "clip @ https://github.com/openai/CLIP/archive/d50d76daa670286dd6cacf3bcd80b5e4823fc8e1.zip" || true
+pip install --no-build-isolation -r requirements.txt || true
 pip install "numpy<2" || true
 
 # Download pretrained weights via git-lfs or huggingface-cli
