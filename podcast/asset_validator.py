@@ -66,32 +66,48 @@ def _mean_abs_diff(path_a: Path, path_b: Path) -> Optional[float]:
 
 
 def _detect_faces_cv2(rgb_u8: np.ndarray) -> List[Tuple[int, int, int, int]]:
-    gray = cv2.cvtColor(rgb_u8, cv2.COLOR_RGB2GRAY)
-    gray = cv2.equalizeHist(gray)
-    h, w = gray.shape
-    min_dim = max(36, int(min(h, w) * 0.08))
+    raw_gray = cv2.cvtColor(rgb_u8, cv2.COLOR_RGB2GRAY)
+    eq_gray = cv2.equalizeHist(raw_gray)
+    h, w = raw_gray.shape
+    min_dim = max(32, int(min(h, w) * 0.07))
 
     faces: List[Tuple[int, int, int, int]] = []
-    frontal_xml = Path(cv2.data.haarcascades) / "haarcascade_frontalface_default.xml"
-    if frontal_xml.exists():
-        clf = cv2.CascadeClassifier(str(frontal_xml))
-        det = clf.detectMultiScale(gray, scaleFactor=1.1, minNeighbors=5, minSize=(min_dim, min_dim))
-        faces.extend([(int(x), int(y), int(fw), int(fh)) for (x, y, fw, fh) in det])
+    # Try multiple Haar cascades (alt2 handles 3/4 angles & warm moody lighting much better)
+    frontal_candidates = [
+        ("haarcascade_frontalface_alt2.xml", 1.08, 4),
+        ("haarcascade_frontalface_default.xml", 1.08, 4),
+        ("haarcascade_frontalface_alt2.xml", 1.06, 3),
+    ]
+    for xml_name, sf, mn in frontal_candidates:
+        xml_path = Path(cv2.data.haarcascades) / xml_name
+        if not xml_path.exists():
+            continue
+        clf = cv2.CascadeClassifier(str(xml_path))
+        for g in (raw_gray, eq_gray):
+            det = clf.detectMultiScale(g, scaleFactor=sf, minNeighbors=mn, minSize=(min_dim, min_dim))
+            if len(det) > 0:
+                faces.extend([(int(x), int(y), int(fw), int(fh)) for (x, y, fw, fh) in det])
+                break
+        if faces:
+            break
 
     # Fallback to profile cascade (characters face slightly left/right)
     if not faces:
         prof_xml = Path(cv2.data.haarcascades) / "haarcascade_profileface.xml"
         if prof_xml.exists():
             pclf = cv2.CascadeClassifier(str(prof_xml))
-            det_l = pclf.detectMultiScale(gray, scaleFactor=1.1, minNeighbors=4, minSize=(min_dim, min_dim))
-            faces.extend([(int(x), int(y), int(fw), int(fh)) for (x, y, fw, fh) in det_l])
-            if not faces:
-                flipped = cv2.flip(gray, 1)
-                det_r = pclf.detectMultiScale(flipped, scaleFactor=1.1, minNeighbors=4, minSize=(min_dim, min_dim))
-                for (x, y, fw, fh) in det_r:
-                    faces.append((int(w - x - fw), int(y), int(fw), int(fh)))
+            for g in (eq_gray, raw_gray):
+                det_l = pclf.detectMultiScale(g, scaleFactor=1.08, minNeighbors=3, minSize=(min_dim, min_dim))
+                if len(det_l) > 0:
+                    faces.extend([(int(x), int(y), int(fw), int(fh)) for (x, y, fw, fh) in det_l])
+                    break
+                flipped = cv2.flip(g, 1)
+                det_r = pclf.detectMultiScale(flipped, scaleFactor=1.08, minNeighbors=3, minSize=(min_dim, min_dim))
+                if len(det_r) > 0:
+                    for (x, y, fw, fh) in det_r:
+                        faces.append((int(w - x - fw), int(y), int(fw), int(fh)))
+                    break
 
-    # Keep prominent faces sorted largest-first
     faces.sort(key=lambda b: b[2] * b[3], reverse=True)
     return faces
 
@@ -187,9 +203,17 @@ def validate_portrait(
         faces = _detect_faces_cv2(rgb.astype(np.uint8))
         metrics["face_count"] = len(faces)
         if not faces:
-            codes.append("no_face")
-            reasons.append("No face detected in portrait")
-            score -= 0.65
+            # Soft fallback for dramatic 3/4 angles or warm-lit portraits where Haar misses a real face:
+            # accept only if clearly distinct from the empty studio AND strong skin-tone subject present.
+            ok_subj, skin_ratio = _detect_subject_fallback(rgb, seat)
+            metrics["subject_skin_ratio"] = skin_ratio
+            studio_mad_val = float(metrics.get("studio_mad", 0.0))
+            if ok_subj and studio_mad_val >= 28.0:
+                metrics["detector"] = "cv2+subject_fallback"
+            else:
+                codes.append("no_face")
+                reasons.append(f"No face detected (studio_mad={studio_mad_val:.1f}, skin_ratio={skin_ratio:.3f})")
+                score -= 0.65
         else:
             fx, fy, fw, fh = faces[0]
             cx = (fx + fw / 2.0) / float(w)

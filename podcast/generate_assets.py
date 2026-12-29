@@ -503,12 +503,15 @@ def _generate_validated_asset(
                 pass
 
         if val["passed"]:
-            logger.info(f"[PASS] {output_path.parent.name}/{output_path.name} passed on attempt {attempt} (score={val['score']})")
+            logger.info(
+                f"[PASS] {output_path.parent.name}/{output_path.name} passed on attempt {attempt} "
+                f"(score={val['score']}, metrics={val.get('metrics', {})})"
+            )
             break
 
         logger.warning(
             f"[RETRY] {output_path.parent.name}/{output_path.name} failed validation on attempt {attempt}: "
-            f"{'; '.join(val['reasons'])}"
+            f"{'; '.join(val['reasons'])} | metrics={val.get('metrics', {})}"
         )
         if attempt < max_attempts:
             adj = adjust_generation_params(
