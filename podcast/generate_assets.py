@@ -267,6 +267,45 @@ def _upload_image_to_comfyui(comfy_url: str, image_path: Path) -> Optional[str]:
     return None
 
 
+def _resolve_sampler_preset(checkpoint: str) -> Dict[str, Any]:
+    """
+    Auto-selects safe sampler, scheduler, steps, and CFG based on checkpoint family.
+    Critically prevents over-baking SDXL-Lightning / Turbo checkpoints at steps=24, cfg=6.0.
+    """
+    name = (checkpoint or "").lower()
+    if "lightning" in name:
+        return {
+            "steps": 6,
+            "cfg": 1.8,
+            "sampler_name": "dpmpp_sde",
+            "scheduler": "karras",
+            "fast_model": True,
+        }
+    if "turbo" in name or "lcm" in name:
+        return {
+            "steps": 6,
+            "cfg": 1.5,
+            "sampler_name": "euler_ancestral",
+            "scheduler": "normal",
+            "fast_model": True,
+        }
+    if "flux" in name:
+        return {
+            "steps": 20,
+            "cfg": 1.0,
+            "sampler_name": "euler",
+            "scheduler": "simple",
+            "fast_model": False,
+        }
+    return {
+        "steps": 24,
+        "cfg": 6.0,
+        "sampler_name": "euler",
+        "scheduler": "normal",
+        "fast_model": False,
+    }
+
+
 def _generate_with_comfyui(
     comfy_url: str,
     checkpoint: str,
@@ -280,6 +319,8 @@ def _generate_with_comfyui(
     height: int = 720,
     steps: int = 24,
     cfg: float = 6.0,
+    sampler_name: str = "euler",
+    scheduler: str = "normal",
 ) -> Optional[Path]:
     """Submits a txt2img or img2img workflow to ComfyUI and saves a 1920x1080 PNG."""
     client_id = str(uuid.uuid4())
@@ -306,8 +347,8 @@ def _generate_with_comfyui(
             "seed": int(seed),
             "steps": steps,
             "cfg": cfg,
-            "sampler_name": "euler",
-            "scheduler": "normal",
+            "sampler_name": sampler_name,
+            "scheduler": scheduler,
             "denoise": actual_denoise,
             "model": ["1", 0],
             "positive": ["2", 0],
@@ -370,14 +411,18 @@ def _generate_validated_asset(
     ref_image: Optional[Path] = None,
     neutral_path: Optional[Path] = None,
     denoise: float = 1.0,
-    steps: int = 24,
-    cfg: float = 6.0,
+    steps: Optional[int] = None,
+    cfg: Optional[float] = None,
+    sampler_name: Optional[str] = None,
+    scheduler: Optional[str] = None,
+    fast_model: Optional[bool] = None,
     max_attempts: int = 3,
 ) -> Tuple[Optional[Path], Dict[str, Any]]:
     """
     Generates an asset via ComfyUI, validates it, and if validation fails,
     adjusts parameters and retries up to max_attempts. Keeps the best-scoring candidate.
     """
+    preset = _resolve_sampler_preset(checkpoint)
     tmp_path = output_path.with_suffix(".candidate.png")
     best_score = -1.0
     best_path: Optional[Path] = None
@@ -386,15 +431,19 @@ def _generate_validated_asset(
     cur_prompt = prompt
     cur_neg = negative_prompt
     cur_seed = seed
-    cur_steps = steps
-    cur_cfg = cfg
+    cur_steps = int(steps if steps is not None else preset["steps"])
+    cur_cfg = float(cfg if cfg is not None else preset["cfg"])
+    cur_sampler = sampler_name or preset["sampler_name"]
+    cur_scheduler = scheduler or preset["scheduler"]
+    is_fast = bool(fast_model if fast_model is not None else preset["fast_model"])
     cur_denoise = denoise
     attempt_history: List[Dict[str, Any]] = []
 
     for attempt in range(1, max(1, max_attempts) + 1):
         logger.info(
             f"[Validate/Gen] {output_path.parent.name}/{output_path.name} "
-            f"attempt {attempt}/{max_attempts} (seed={cur_seed}, steps={cur_steps}, cfg={cur_cfg}, denoise={cur_denoise})"
+            f"attempt {attempt}/{max_attempts} (seed={cur_seed}, steps={cur_steps}, cfg={cur_cfg}, "
+            f"sampler={cur_sampler}/{cur_scheduler}, denoise={cur_denoise})"
         )
         rendered = _generate_with_comfyui(
             comfy_url=comfy_url,
@@ -407,6 +456,8 @@ def _generate_validated_asset(
             denoise=cur_denoise,
             steps=cur_steps,
             cfg=cur_cfg,
+            sampler_name=cur_sampler,
+            scheduler=cur_scheduler,
         )
         if not rendered or not rendered.exists():
             attempt_history.append({"attempt": attempt, "passed": False, "reasons": ["ComfyUI returned no image"]})
@@ -424,7 +475,14 @@ def _generate_validated_asset(
                 neutral_path=neutral_path if expr != "neutral" else None,
             )
 
-        params_used = {"seed": cur_seed, "steps": cur_steps, "cfg": cur_cfg, "denoise": cur_denoise}
+        params_used = {
+            "seed": cur_seed,
+            "steps": cur_steps,
+            "cfg": cur_cfg,
+            "sampler_name": cur_sampler,
+            "scheduler": cur_scheduler,
+            "denoise": cur_denoise,
+        }
         attempt_history.append({"attempt": attempt, "params": params_used, **val})
 
         if val["score"] > best_score:
@@ -463,6 +521,7 @@ def _generate_validated_asset(
                 steps=cur_steps,
                 cfg=cur_cfg,
                 denoise=cur_denoise,
+                fast_model=is_fast,
             )
             cur_seed = adj["seed"]
             cur_steps = adj["steps"]

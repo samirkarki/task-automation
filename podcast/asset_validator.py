@@ -269,18 +269,27 @@ def adjust_generation_params(
     steps: int,
     cfg: float,
     denoise: float,
+    fast_model: bool = False,
 ) -> Dict[str, Any]:
     """Computes adjusted ComfyUI parameters based on validation failure codes."""
     new_seed = seed + 17
-    new_steps = min(38, steps)
-    new_cfg = cfg
+    max_steps = 8 if fast_model else 36
+    min_cfg = 1.2 if fast_model else 4.5
+    max_cfg = 2.5 if fast_model else 8.0
+
+    new_steps = min(max_steps, steps)
+    new_cfg = max(min_cfg, min(max_cfg, cfg))
     new_denoise = denoise
     new_prompt = prompt
     new_neg = negative_prompt
 
     if "no_face" in codes or "too_similar_to_studio" in codes:
-        new_steps = min(36, steps + 4)
-        new_cfg = min(8.0, round(cfg + 0.5, 2))
+        if fast_model:
+            new_steps = min(max_steps, steps + 1)
+            new_cfg = max(min_cfg, min(max_cfg, round(cfg + 0.15, 2)))
+        else:
+            new_steps = min(max_steps, steps + 4)
+            new_cfg = min(max_cfg, round(cfg + 0.5, 2))
         prefix = "Medium close-up portrait of a single person, clearly visible face and shoulders, "
         if not new_prompt.lower().startswith("medium close-up portrait of a single person"):
             new_prompt = prefix + new_prompt
@@ -295,7 +304,7 @@ def adjust_generation_params(
 
     if "face_too_small" in codes:
         new_prompt = "Closer head-and-shoulders framing, " + new_prompt
-        new_steps = min(36, new_steps + 2)
+        new_steps = min(max_steps, new_steps + (1 if fast_model else 2))
     elif "face_too_large" in codes:
         new_prompt = "Medium bust shot with comfortable headroom, " + new_prompt
 
@@ -306,7 +315,8 @@ def adjust_generation_params(
             new_neg = f"{new_neg}, multiple people, two people, crowd, background person"
 
     if "bad_exposure" in codes or "low_contrast" in codes:
-        new_cfg = max(4.5, min(7.5, cfg - 0.3 if cfg > 6.5 else cfg + 0.4))
+        delta = -0.1 if fast_model else -0.3
+        new_cfg = max(min_cfg, min(max_cfg, round(cfg + (delta if cfg > (1.8 if fast_model else 6.5) else -delta), 2)))
 
     if expression != "neutral":
         if "expression_unchanged" in codes:
