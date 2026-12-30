@@ -27,11 +27,18 @@ fi
 
 cd "$TARGET_DIR"
 
-if [ ! -d "venv" ]; then
-    python3 -m venv venv
+SHARED_VENV="${SHARED_VENV:-$HOME/ai_env}"
+if [ -d "$SHARED_VENV" ] && [ -f "$SHARED_VENV/bin/activate" ]; then
+    echo "[i] Using shared virtualenv: $SHARED_VENV"
+    # shellcheck disable=SC1090
+    source "$SHARED_VENV/bin/activate"
+else
+    if [ ! -d "venv" ]; then
+        python3 -m venv venv
+    fi
+    # shellcheck disable=SC1091
+    source venv/bin/activate
 fi
-# shellcheck disable=SC1091
-source venv/bin/activate
 
 pip install --upgrade pip "setuptools<81" wheel
 python -c "import torch; print('torch:', torch.__version__, 'cuda:', torch.cuda.is_available())" 2>/dev/null \

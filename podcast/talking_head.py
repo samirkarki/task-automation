@@ -108,6 +108,12 @@ def resolve_listener_loop(char_id: str, reaction: str = "listening_idle") -> Opt
 
 
 def _resolve_python(repo_dir: Path) -> str:
+    env_py = os.getenv("PODCAST_PYTHON", "").strip()
+    if env_py and Path(env_py).exists():
+        return env_py
+    shared_ai_env = Path.home() / "ai_env" / "bin" / "python"
+    if shared_ai_env.exists():
+        return str(shared_ai_env)
     for rel in ("venv/bin/python", ".venv/bin/python", "venv/Scripts/python.exe"):
         cand = repo_dir / rel
         if cand.exists():
