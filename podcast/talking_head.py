@@ -111,13 +111,14 @@ def _resolve_python(repo_dir: Path) -> str:
     env_py = os.getenv("PODCAST_PYTHON", "").strip()
     if env_py and Path(env_py).exists():
         return env_py
-    shared_ai_env = Path.home() / "ai_env" / "bin" / "python"
-    if shared_ai_env.exists():
-        return str(shared_ai_env)
+    # Prefer repo-local venv first so pinned numpy<2 deps (e.g. EchoMimicV2) never clash with ~/ai_env (numpy>=2)
     for rel in ("venv/bin/python", ".venv/bin/python", "venv/Scripts/python.exe"):
         cand = repo_dir / rel
         if cand.exists():
             return str(cand)
+    shared_ai_env = Path.home() / "ai_env" / "bin" / "python"
+    if shared_ai_env.exists():
+        return str(shared_ai_env)
     return sys.executable
 
 

@@ -27,18 +27,13 @@ fi
 
 cd "$TARGET_DIR"
 
-SHARED_VENV="${SHARED_VENV:-$HOME/ai_env}"
-if [ -d "$SHARED_VENV" ] && [ -f "$SHARED_VENV/bin/activate" ]; then
-    echo "[i] Using shared virtualenv: $SHARED_VENV"
-    # shellcheck disable=SC1090
-    source "$SHARED_VENV/bin/activate"
-else
-    if [ ! -d "venv" ]; then
-        python3 -m venv venv
-    fi
-    # shellcheck disable=SC1091
-    source venv/bin/activate
+# Always use an isolated venv for EchoMimicV2 because it pins numpy==1.26.4,
+# which conflicts with modern numpy>=2 stacks in shared ~/ai_env.
+if [ ! -d "venv" ]; then
+    python3 -m venv venv
 fi
+# shellcheck disable=SC1091
+source venv/bin/activate
 
 pip install --upgrade pip "setuptools<81" wheel
 python -c "import torch; print('torch:', torch.__version__, 'cuda:', torch.cuda.is_available())" 2>/dev/null \
@@ -46,6 +41,11 @@ python -c "import torch; print('torch:', torch.__version__, 'cuda:', torch.cuda.
 
 # xformers strongly recommended for L4 24 GB VRAM headroom
 pip install xformers || echo "[!] xformers optional install skipped"
+
+# Fix invalid pinned version in upstream EchoMimicV2 requirements.txt (1.20.1 -> 1.20.2)
+if [ -f "requirements.txt" ]; then
+    sed -i 's/onnxruntime-gpu==1\.20\.1/onnxruntime-gpu==1.20.2/g' requirements.txt
+fi
 
 # Python 3.12 fix: OpenAI CLIP setup.py imports pkg_resources, which fails under
 # pip's isolated build env (setuptools>=82). Pre-install CLIP with --no-build-isolation.
